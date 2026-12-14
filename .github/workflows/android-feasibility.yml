@@ -1,0 +1,86 @@
+name: Android packaging preflight (static only)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - android-feasibility-diagnostic
+    paths:
+      - "**/*.py"
+      - "requirements.txt"
+      - ".github/workflows/android-feasibility.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Python syntax and Android project markers
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check Python syntax without importing or executing project code
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          files = sorted(Path(".").rglob("*.py"))
+          if not files:
+              raise SystemExit("No Python files found.")
+
+          for path in files:
+              if ".git" in path.parts:
+                  continue
+              compile(path.read_text(encoding="utf-8"), str(path), "exec")
+              print(f"Syntax OK: {path}")
+          PY
+
+      - name: Check for Android build metadata (does not build an APK)
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          files = [
+              path for path in Path(".").rglob("*")
+              if path.is_file() and ".git" not in path.parts
+          ]
+          manifest = any(path.name == "AndroidManifest.xml" for path in files)
+          gradle = any(
+              path.name in {"build.gradle", "build.gradle.kts"}
+              for path in files
+          )
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+
+          if not manifest or not gradle:
+              missing = []
+              if not manifest:
+                  missing.append("AndroidManifest.xml")
+              if not gradle:
+                  missing.append("build.gradle or build.gradle.kts")
+              message = (
+                  "BLOCKED: Android project metadata is missing: "
+                  + ", ".join(missing)
+                  + ". APK compilation was not attempted."
+              )
+              if summary:
+                  with open(summary, "a", encoding="utf-8") as output:
+                      output.write(f"## Android packaging preflight\n\n{message}\n")
+              raise SystemExit(message)
+
+          message = (
+              "Android project markers found. This workflow performs static "
+              "checks only; it does not compile or validate an APK."
+          )
+          if summary:
+              with open(summary, "a", encoding="utf-8") as output:
+                  output.write(f"## Android packaging preflight\n\n{message}\n")
+          print(message)
+          PY
