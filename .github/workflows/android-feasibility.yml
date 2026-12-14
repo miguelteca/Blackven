@@ -26,36 +26,45 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Check Python syntax without importing or executing project code
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-
-          files = sorted(Path(".").rglob("*.py"))
-          if not files:
-              raise SystemExit("No Python files found.")
-
-          for path in files:
-              if ".git" in path.parts:
-                  continue
-              compile(path.read_text(encoding="utf-8"), str(path), "exec")
-              print(f"Syntax OK: {path}")
-          PY
-
-      - name: Check for Android build metadata (does not build an APK)
+      - name: Check Python syntax and Android metadata (does not build an APK)
         run: |
           python - <<'PY'
           import os
+          import zipfile
           from pathlib import Path
 
           files = [
               path for path in Path(".").rglob("*")
               if path.is_file() and ".git" not in path.parts
           ]
-          manifest = any(path.name == "AndroidManifest.xml" for path in files)
+          python_files = []
+          android_markers = {path.name for path in files}
+
+          for path in files:
+              if path.suffix == ".py":
+                  python_files.append((str(path), path.read_text(encoding="utf-8")))
+              elif path.suffix == ".zip":
+                  with zipfile.ZipFile(path) as archive:
+                      for member in archive.infolist():
+                          member_path = Path(member.filename)
+                          if member.is_dir() or ".git" in member_path.parts:
+                              continue
+                          android_markers.add(member_path.name)
+                          if member_path.suffix == ".py":
+                              source = archive.read(member).decode("utf-8")
+                              python_files.append((member.filename, source))
+
+          if not python_files:
+              raise SystemExit("No Python source files found in the repository or ZIP archives.")
+
+          for filename, source in python_files:
+              compile(source, filename, "exec")
+              print(f"Syntax OK: {filename}")
+
+          manifest = "AndroidManifest.xml" in android_markers
           gradle = any(
-              path.name in {"build.gradle", "build.gradle.kts"}
-              for path in files
+              name in {"build.gradle", "build.gradle.kts"}
+              for name in android_markers
           )
           summary = os.environ.get("GITHUB_STEP_SUMMARY")
 
